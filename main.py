@@ -9,10 +9,13 @@ from src.onboard_system import OnBoardSystem
 def afficher(etat: dict) -> None:
     """Affiche les mesures et les alertes à cadence limitée."""
     mesures = etat['mesures'] or {}
-    print('état=%s gîte=%s° bôme=%s° risque=%s son=%s erreur=%s appuis=%s cap_bateau=%s° cap_bôme=%s°' % (
+    reglage = etat.get('reglage') or {}
+    print('état=%s gîte=%s° bôme=%s° risque=%s son=%s erreur=%s appuis=%s cap_bateau=%s° cap_bôme=%s° '
+          'réglage=%s visée=%s° (%s)' % (
         etat['etat'], mesures.get('gite_deg'), mesures.get('bome_deg'),
         etat['risque'], etat['son'], etat['erreur'], etat.get('appuis', 0),
-        mesures.get('cap_deg'), mesures.get('cap_bome_deg')))
+        mesures.get('cap_deg'), mesures.get('cap_bome_deg'),
+        reglage.get('ordre'), reglage.get('cible_bome_deg'), reglage.get('raison')))
     if config.TELEMETRIE_USB:
         from src.telemetry import encode
         print(encode(etat))
@@ -62,6 +65,10 @@ def main() -> None:
         asyncio.run(systeme.run(duree_ms, afficher))
     except KeyboardInterrupt:
         print('Système arrêté.')
+    finally:
+        if sur_pico:
+            from src.weather import arret_propre
+            arret_propre(meteo)
 
 
 if __name__ == '__main__':

@@ -234,6 +234,21 @@ class SystemTests(unittest.TestCase):
             self.tick(100 + i*50)
         self.assertEqual(self.system.etat, 'fonctionnement')
         self.assertAlmostEqual(abs(self.system.offset_bome), 180)
+    def test_button_after_i2c_fault_reinitializes_sensors(self):
+        """Errno 110 prolongé : l'appui suivant reconfigure les capteurs et coupe l'alarme."""
+        self.calibrate()
+        inits = []
+        self.sensors.initialize = lambda: inits.append(1)
+        self.sensors.failure = True
+        for t in range(700, 1100, 50):
+            self.tick(t)
+        self.assertEqual(self.system.etat, 'defaut')
+        self.assertTrue(self.system.alerte.active)
+        self.sensors.failure = False
+        self.system.calibrate()
+        self.assertEqual(inits, [1])
+        self.assertEqual(self.system.etat, 'calibration')
+        self.assertFalse(self.system.alerte.active)
     def test_recalibration_preserves_alarm(self):
         self.calibrate()
         self.sensors.roll = 55

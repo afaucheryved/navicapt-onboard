@@ -9,6 +9,7 @@ from .compat import ticks_ms, ticks_diff
 from .drivers.simulation import InteractiveSensors, SimulatedOutput
 from .onboard_system import OnBoardSystem
 from .weather import OpenMeteo
+from .boat_view import texte_reglage
 
 
 class Simulator:
@@ -40,6 +41,8 @@ class Simulator:
         self.status = tk.Label(outer, text='ATTENTE — aligner la bôme puis appuyer sur le bouton',
                                bg='#24556b', fg='white', font=('Sans', 13, 'bold'), pady=12, wraplength=960)
         self.status.pack(fill='x')
+        self.trim = tk.Label(outer, text='', font=('Sans', 16, 'bold'), anchor='w', wraplength=960)
+        self.trim.pack(fill='x', pady=(6, 0))
         body = ttk.Frame(outer)
         body.pack(fill='both', expand=True, pady=6)
         controls = ttk.Frame(body, width=280)
@@ -134,6 +137,9 @@ class Simulator:
                   'fonctionnement': 'SURVEILLANCE ACTIVE', 'defaut': 'DÉFAUT — ' + (state['erreur'] or '')}
         text = 'ALERTE — RISQUE DE DESSALEMENT' if state['risque'] else labels[state['etat']]
         self.status.config(text=text, bg='#ab3346' if state['risque'] or state['etat'] == 'defaut' else '#24556b')
+        reglage, couleur = texte_reglage(state)
+        # Fond sombre : les couleurs de consigne sont pensées pour le thème NaviCapt.
+        self.trim.config(text=reglage, fg=couleur, bg='#102534')
         m = state['mesures'] or {}
         boom = m.get('bome_deg')
         self.readings.config(text='Mesures : %s\nCap : %.1f°\nGîte filtrée : %.1f°\nBôme / bateau : %s' % (

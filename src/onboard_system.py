@@ -4,9 +4,11 @@ import asyncio
 from . import config as reglage
 from .compat import ticks_ms, ticks_diff, sleep_ms
 from .functions import get_functions as get
-from .functions.determine_actions import risque_dessalement, mesure_perimee
+from .functions.determine_actions import (
+    risque_dessalement, mesure_perimee, consigne_bome, ordre_reglage,
+)
 from .functions.do_actions import (
-    AlerteSonore, bips_demarrage, bip_calibration_reussie,
+    AlerteSonore, bips_demarrage, bip_calibration_reussie, instructions_sonores,
     set_alerte_dessalement, update_alerte_sonore, arreter_sorties,
 )
 
@@ -32,6 +34,21 @@ class OnBoardSystem:
         self.meteo = meteo
         self.alerte = AlerteSonore(sortie, config.BIP_ON_MS, config.BIP_OFF_MS,
                                    config.FREQUENCE_HZ)
+        self.guidage_actif = getattr(config, 'GUIDAGE_ACTIF', False)
+        if self.guidage_actif:
+            consigne_bome(90, config.GUIDAGE_ANGLE_MORT_DEG, config.GUIDAGE_RATIO,
+                          config.GUIDAGE_BOME_MIN_DEG, config.GUIDAGE_BOME_MAX_DEG)
+            ordre_reglage(0, None, None, config.GUIDAGE_TOLERANCE_DEG,
+                          config.GUIDAGE_HYSTERESIS_DEG)
+        on_ms = getattr(config, 'GUIDAGE_ON_MS', 120)
+        off_ms = getattr(config, 'GUIDAGE_OFF_MS', 600)
+        self.son_border = AlerteSonore(sortie, on_ms, off_ms,
+                                       getattr(config, 'FREQUENCE_BORDER_HZ', 3000))
+        self.son_choquer = AlerteSonore(sortie, on_ms, off_ms,
+                                        getattr(config, 'FREQUENCE_CHOQUER_HZ', 800))
+        self.ordre = None
+        self.cible_bome = None
+        self.raison_guidage = 'surveillance non armée'
         self.etat = 'attente'
         self.erreur = None
         self.offset_bome = None
@@ -59,6 +76,11 @@ class OnBoardSystem:
         self._calibration = []
         self._echec_ms = None
         self.risque = False
+        # Un capteur qui a décroché (faux contact, coupure d'alimentation) revient
+        # souvent non configuré : le prochain appui doit le réinitialiser, sinon la
+        # recalibration relit un capteur muet et retombe aussitôt en défaut.
+        self._pret = False
+        self._guider(None, None, 'défaut capteur')
         # Au prototype, même son pour risque et défaut ; la console les distingue.
         set_alerte_dessalement(True, self.alerte)
 
@@ -76,6 +98,7 @@ class OnBoardSystem:
             self._echec_ms = None
             self.risque = False
             set_alerte_dessalement(False, self.alerte)
+            self._guider(None, None, 'surveillance non armée')
         except (OSError, ValueError) as erreur:
             self._defaut(str(erreur))
 
@@ -92,6 +115,43 @@ class OnBoardSystem:
             self.erreur = None
             self.risque = False
             set_alerte_dessalement(False, self.alerte)
+            self._guider(None, None, 'calibration en cours')
+
+    def _guider(self, ordre, cible, raison: str) -> None:
+        """Mémorise la consigne et commande les bips aigus/graves."""
+        self.ordre, self.cible_bome, self.raison_guidage = ordre, cible, raison
+        instructions_sonores(ordre, self.son_border, self.son_choquer)
+
+    def _update_guidage(self, maintenant: int) -> None:
+        """Compare la bôme à l'angle visé selon le vent Météo-France."""
+        c = self.config
+        if not self.guidage_actif:
+            return self._guider(None, None, 'guidage désactivé')
+        if self.risque:
+            return self._guider(None, None, 'alerte de gîte prioritaire')
+        meteo = self.cache_meteo
+        if (meteo is None or self.meteo_ms is None
+                or mesure_perimee(self.meteo_ms, maintenant, c.METEO_AGE_MAX_MS)):
+            return self._guider(None, None, 'météo indisponible')
+        if meteo['vent_kn'] < c.GUIDAGE_VENT_MIN_KN:
+            return self._guider(None, None, 'vent trop faible')
+        relatif = (meteo['direction_vent_deg'] - self.mesures['cap_deg']) % 360
+        relatif = relatif - 360 if relatif > 180 else relatif
+        cible = consigne_bome(relatif, c.GUIDAGE_ANGLE_MORT_DEG, c.GUIDAGE_RATIO,
+                              c.GUIDAGE_BOME_MIN_DEG, c.GUIDAGE_BOME_MAX_DEG)
+        if cible is None:
+            return self._guider(None, None, 'face au vent : pas de réglage possible')
+        ordre = ordre_reglage(self.mesures['bome_zero_deg'], cible, self.ordre,
+                              c.GUIDAGE_TOLERANCE_DEG, c.GUIDAGE_HYSTERESIS_DEG)
+        self._guider(ordre, cible, 'bôme réglée' if ordre is None else
+                     ('bôme trop ouverte' if ordre == 'border' else 'bôme trop fermée'))
+
+    def _update_sons(self) -> None:
+        """Fait avancer tous les motifs ; seul un motif actif écrit sur la sortie."""
+        maintenant = self.horloge()
+        update_alerte_sonore(maintenant, self.alerte)
+        update_alerte_sonore(maintenant, self.son_border)
+        update_alerte_sonore(maintenant, self.son_choquer)
 
     def update_button(self, appuye: bool, maintenant_ms: int) -> None:
         """Déclenche une seule calibration par appui stabilisé."""
@@ -140,7 +200,7 @@ class OnBoardSystem:
                     self.derniere_erreur_lecture = str(erreur)
                     if ticks_diff(self.horloge(), self._echec_ms) >= self.config.LECTURE_TOLERANCE_MS:
                         raise
-                    update_alerte_sonore(self.horloge(), self.alerte)
+                    self._update_sons()
                     return
                 self._echec_ms = None
                 bateau = get.get_boussole_bateau_data(self.capteurs)
@@ -175,10 +235,13 @@ class OnBoardSystem:
                     self.risque = risque_dessalement(
                         self.inclinaison_filtree, self.risque,
                         self.config.SEUIL_ACTIVATION, self.config.SEUIL_ARRET)
+                    if self.risque:
+                        self._guider(None, None, 'alerte de gîte prioritaire')
                     set_alerte_dessalement(self.risque, self.alerte)
+                    self._update_guidage(debut)
         except (OSError, ValueError) as erreur:
             self._defaut(str(erreur))
-        update_alerte_sonore(self.horloge(), self.alerte)
+        self._update_sons()
 
     async def update_weather(self) -> None:
         """Actualise le cache sans effacer la dernière météo en cas d'erreur."""
@@ -203,6 +266,21 @@ class OnBoardSystem:
             await sleep_ms(self.config.METEO_PERIODE_MS if self.erreur_meteo is None
                            else self.config.METEO_REESSAI_MS)
 
+    def _etat_wifi(self, maintenant: int):
+        """État Wi-Fi relu au plus une fois par seconde (l'instantané est fréquent)."""
+        if not self.config.METEO_ACTIVE or self.meteo is None:
+            return None
+        cache = getattr(self, '_wifi_cache', None)
+        if cache is None or not 0 <= ticks_diff(maintenant, cache[0]) < 1000:
+            from .weather import etat_wifi
+            try:
+                cache = (maintenant, etat_wifi())
+            except Exception as erreur:
+                cache = (maintenant, {'mode': 'pico', 'connecte': False, 'ssid': None,
+                                      'ip': None, 'statut': str(erreur)})
+            self._wifi_cache = cache
+        return cache[1].copy()
+
     def snapshot(self) -> dict:
         """Expose l'état et la fraîcheur des mesures et de la météo."""
         maintenant = self.horloge()
@@ -212,13 +290,16 @@ class OnBoardSystem:
                 'mesures_valides': self.etat == 'fonctionnement' and self.mesures is not None
                 and not mesure_perimee(self.mesures['mesure_ms'], maintenant,
                                        self.config.AGE_MESURE_MAX_MS),
-                'risque': self.risque, 'son': self.alerte.son,
+                'risque': self.risque, 'son': self.alerte.son or self.son_border.son or self.son_choquer.son,
+                'reglage': {'ordre': self.ordre, 'cible_bome_deg': self.cible_bome,
+                            'raison': self.raison_guidage},
                 'lectures_ratees': self.lectures_ratees,
                 'derniere_erreur_lecture': self.derniere_erreur_lecture,
                 'meteo': None if self.cache_meteo is None else self.cache_meteo.copy(),
                 'meteo_perimee': self.meteo_ms is None or mesure_perimee(
                     self.meteo_ms, maintenant, self.config.METEO_AGE_MAX_MS),
                 'erreur_meteo': self.erreur_meteo,
+                'wifi': self._etat_wifi(maintenant),
                 'meteo_age_ms': None if self.meteo_ms is None else ticks_diff(maintenant, self.meteo_ms),
                 'erreur_log': None if self.logger is None else self.logger.error}
 
@@ -257,6 +338,6 @@ class OnBoardSystem:
                     await tache_meteo
                 except asyncio.CancelledError:
                     pass
-            arreter_sorties(self.alerte)
+            arreter_sorties(self.alerte, self.son_border, self.son_choquer)
             if self.logger is not None:
                 self.logger.event('arret', instantane=self.snapshot())

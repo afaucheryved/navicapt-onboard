@@ -5,7 +5,7 @@ import time
 import tkinter as tk
 from tkinter import ttk
 from .telemetry import decode
-from .boat_view import dessiner_navire, textes_vent
+from .boat_view import dessiner_navire, textes_vent, texte_wifi, texte_reglage, texte_son
 
 
 class PicoViewer:
@@ -57,6 +57,9 @@ class PicoViewer:
         self.banner = tk.Label(frame, text='AUCUNE MESURE', bg='#5c5662', fg='white',
                                font=('Sans', 13, 'bold'), pady=10, wraplength=970)
         self.banner.pack(fill='x', pady=8)
+        self.trim = tk.Label(frame, text='', bg='#102534', fg='#b9d5df',
+                             font=('Sans', 18, 'bold'), anchor='w', wraplength=970)
+        self.trim.pack(fill='x', pady=(0, 4))
         self.values = Label(frame, text='Cap : —    Gîte : —    Bôme : —', wraplength=970)
         self.values.pack(anchor='w', pady=6)
         self.details = Label(frame, text='Les angles avant calibration sont non validés.', wraplength=970)
@@ -70,6 +73,9 @@ class PicoViewer:
         self.wind_detail = tk.Label(vent, text='', bg='#0b1c27', fg='#e9f3f8',
                                     font=('Sans', 11), anchor='w', justify='left', wraplength=960)
         self.wind_detail.pack(fill='x')
+        self.wifi_text = tk.Label(vent, text='', bg='#0b1c27', fg='#b9d5df',
+                                  font=('Sans', 11, 'bold'), anchor='w', justify='left', wraplength=960)
+        self.wifi_text.pack(fill='x', pady=(4, 0))
         self.canvas = tk.Canvas(frame, bg='#163747', highlightthickness=0, width=800, height=380)
         self.canvas.pack(fill='both', expand=True)
         Label(frame, text='Les mesures et alertes sont calculées sur le Pico. '
@@ -163,6 +169,8 @@ class PicoViewer:
             self.details.config(text='Les anciennes mesures sont masquées. Attendre les trames du Pico.')
             self.wind_title.config(text='VENT — aucune donnée récente', fg='#b9d5df')
             self.wind_detail.config(text='')
+            self.wifi_text.config(text='')
+            self.trim.config(text='')
             self.canvas.delete('all')
             return
         m = state.get('mesures') or {}
@@ -181,7 +189,7 @@ class PicoViewer:
             angle('cap_deg'), angle('gite_deg'), angle('bome_deg'), state.get('appuis', 0)))
         self.details.config(text='%s · cap bôme : %s · son : %s%s' % (
             'Mesures validées' if valid else 'MESURES NON VALIDÉES', angle('cap_bome_deg'),
-            'BIP' if state['son'] else 'silence',
+            texte_son(state),
             ' · journal : ' + state['erreur_log'] if state.get('erreur_log') else ''))
         source = 'Console Thonny' if self.console else 'USB connecté'
         self.connection_text.config(text='%s — dernière trame il y a %.1f s' % (source, time.monotonic()-self.received))
@@ -190,6 +198,10 @@ class PicoViewer:
         titre, detail, couleur = textes_vent(state, cap)
         self.wind_title.config(text=titre, fg=couleur)
         self.wind_detail.config(text=detail)
+        reglage, couleur_reglage = texte_reglage(state)
+        self.trim.config(text=reglage, fg=couleur_reglage)
+        wifi, couleur_wifi = texte_wifi(state)
+        self.wifi_text.config(text=wifi, fg=couleur_wifi)
         if cap is None or gite is None or boom is None or state['etat'] == 'defaut':
             self.canvas.delete('all')
             self.canvas.create_text(30, 50, anchor='w', text='Dessin indisponible : mesures non exploitables.', fill='white')

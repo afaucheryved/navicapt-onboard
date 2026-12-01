@@ -17,6 +17,24 @@ BIP_ON_MS = 150
 BIP_OFF_MS = 350
 FREQUENCE_HZ = 2000
 
+# Guidage de la bôme (règle de départ à ajuster aux essais sur l'eau).
+# Angle de bôme visé = GUIDAGE_RATIO × angle du vent par rapport à l'étrave,
+# borné entre GUIDAGE_BOME_MIN_DEG et GUIDAGE_BOME_MAX_DEG (ex. vent de travers 90° → 45°).
+# Vent Météo-France (vent réel) : la vitesse du bateau n'est pas prise en compte.
+GUIDAGE_ACTIF = True
+GUIDAGE_RATIO = 0.5
+GUIDAGE_BOME_MIN_DEG = 10.0  # Au près, bôme presque dans l'axe.
+GUIDAGE_BOME_MAX_DEG = 85.0  # Vent arrière, bôme presque perpendiculaire (hauban).
+GUIDAGE_ANGLE_MORT_DEG = 40.0  # Vent à moins de 40° de l'étrave : aucune consigne.
+GUIDAGE_VENT_MIN_KN = 1.0  # Sous ce vent, la direction n'a pas de sens : pas de consigne.
+GUIDAGE_TOLERANCE_DEG = 8.0  # Écart toléré avant de demander un réglage.
+GUIDAGE_HYSTERESIS_DEG = 3.0  # Un ordre dure jusqu'à revenir à tolérance − hystérésis.
+# Bips de guidage plus lents que l'alarme de gîte (150/350 ms à 2000 Hz).
+GUIDAGE_ON_MS = 120
+GUIDAGE_OFF_MS = 600
+FREQUENCE_BORDER_HZ = 3000  # Aigu : tirer (border) la bôme.
+FREQUENCE_CHOQUER_HZ = 800  # Grave : relâcher (choquer) la bôme.
+
 # Photos : Pico W sur Maker Pi Pico, GY-271 et centrale 8 broches.
 # Connecteurs confirmés par l’utilisateur ; SDA/SCL selon brochage Maker Pi Pico.
 CABLAGE_CONFIRME = True

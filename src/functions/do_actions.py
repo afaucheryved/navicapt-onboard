@@ -20,10 +20,13 @@ class AlerteSonore:
 
     def set_active(self, active: bool) -> None:
         """Change l'activation sans redémarrer un motif déjà actif."""
-        if active != self.active:
+        change = active != self.active
+        if change:
             self.active = active
             self.debut_ms = None
-        if not active:
+        # Plusieurs motifs partagent le haut-parleur : un motif déjà éteint ne
+        # coupe pas le son d'un autre à chaque cycle.
+        if not active and (change or self.son):
             self.sortie.set_tone(False, self.frequence)
             self.son = False
 
@@ -73,8 +76,22 @@ async def bip_calibration_reussie(sortie: object, frequence: int,
         sortie.set_tone(False, frequence)
 
 
-def instructions_sonores() -> None:
-    """Prévoit le guidage sonore pour border la voile, à implémenter."""
+def instructions_sonores(ordre, border: AlerteSonore, choquer: AlerteSonore) -> None:
+    """Bips aigus pour border (tirer), graves pour choquer (relâcher), sinon silence.
+
+    Le motif qui s'arrête est coupé avant d'activer l'autre, pour ne jamais
+    éteindre le son qui vient de démarrer.
+    """
+    if ordre not in (None, 'border', 'choquer'):
+        raise ValueError('Ordre de réglage inconnu')
+    if ordre != 'border':
+        border.set_active(False)
+    if ordre != 'choquer':
+        choquer.set_active(False)
+    if ordre == 'border':
+        border.set_active(True)
+    elif ordre == 'choquer':
+        choquer.set_active(True)
 
 
 def update_alerte_sonore(maintenant_ms: int, alerte: AlerteSonore) -> None:
@@ -82,7 +99,9 @@ def update_alerte_sonore(maintenant_ms: int, alerte: AlerteSonore) -> None:
     alerte.update(maintenant_ms)
 
 
-def arreter_sorties(alerte: AlerteSonore) -> None:
-    """Coupe le son et libère la sortie."""
+def arreter_sorties(alerte: AlerteSonore, *autres: AlerteSonore) -> None:
+    """Coupe tous les motifs puis libère la sortie partagée."""
+    for motif in autres:
+        motif.set_active(False)
     alerte.set_active(False)
     alerte.sortie.close()

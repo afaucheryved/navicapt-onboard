@@ -83,6 +83,56 @@ def textes_vent(state, cap_deg=None):
     return titre, '   ·   '.join(morceaux), couleur
 
 
+def texte_reglage(state):
+    """(texte, couleur) de la consigne de bôme ; anciennes trames sans champ : rien."""
+    reglage = state.get('reglage')
+    if not isinstance(reglage, dict):
+        return '', '#b9d5df'
+    ordre = reglage.get('ordre')
+    cible = reglage.get('cible_bome_deg')
+    bome = (state.get('mesures') or {}).get('bome_zero_deg')
+    chiffres = ''
+    if _nombre(cible) and _nombre(bome):
+        chiffres = '  (bôme %.0f°, visée %.0f°)' % (abs(bome), cible)
+    if ordre == 'border':
+        return 'TIRER LA BÔME — bips aigus' + chiffres, '#ffd166'
+    if ordre == 'choquer':
+        return 'RELÂCHER LA BÔME — bips graves' + chiffres, '#7fd3ff'
+    raison = reglage.get('raison')
+    raison = raison if isinstance(raison, str) and raison else 'pas de consigne'
+    if raison == 'bôme réglée':
+        return 'BÔME BIEN RÉGLÉE' + chiffres, '#74d6b1'
+    return 'Réglage de bôme : ' + raison, '#b9d5df'
+
+
+def texte_son(state):
+    """Nature du son en cours pour la légende du dessin."""
+    if not state.get('son'):
+        return 'silence'
+    if state.get('risque') or state.get('etat') == 'defaut':
+        return 'ALARME'
+    ordre = (state.get('reglage') or {}).get('ordre')
+    return {'border': 'BIP AIGU (tirer)', 'choquer': 'BIP GRAVE (relâcher)'}.get(ordre, 'BIP')
+
+
+def texte_wifi(state):
+    """(texte, couleur) de la ligne Wi-Fi ; anciennes trames sans champ : rien."""
+    wifi = state.get('wifi')
+    if not isinstance(wifi, dict):
+        return '', '#b9d5df'
+    if wifi.get('mode') == 'pc':
+        return 'Wi-Fi : météo par la connexion Internet du PC', '#b9d5df'
+    ssid = wifi.get('ssid')
+    reseau = ' « %s »' % ssid if isinstance(ssid, str) and ssid else ''
+    if wifi.get('connecte') is True:
+        ip = wifi.get('ip')
+        return ('Wi-Fi : connecté à%s%s' % (reseau, ' — IP %s' % ip if isinstance(ip, str) else ''),
+                '#74d6b1')
+    statut = wifi.get('statut')
+    statut = statut if isinstance(statut, str) and statut else 'non connecté'
+    return 'Wi-Fi : NON CONNECTÉ%s — %s' % (reseau and ' (réseau visé%s)' % reseau, statut), '#ffb46b'
+
+
 def dessiner_vent(c, cx, cy, rayon, meteo, couleur=VENT_COULEUR, cap_deg=None):
     """Rose des vents : la flèche traverse le cercle dans le sens où souffle le vent
     (elle part du côté d'où il vient). Trait gris : axe du bateau."""
@@ -142,5 +192,5 @@ def dessiner_navire(c, cap_deg, gite_deg, bome_deg, state, legende='Bôme orange
                        for v in point(*xy)], fill='#d7e9ed', outline='#8baebd')
     c.create_line(*point(0, 0), *point(0, -.85), fill='#ffbd69', width=4)
     color = '#ff6a73' if state['risque'] or state['etat'] == 'defaut' else '#74d6b1'
-    c.create_text(w-20, h-20, anchor='e', text='SON : ' + ('BIP' if state['son'] else 'silence'),
+    c.create_text(w-20, h-20, anchor='e', text='SON : ' + texte_son(state),
                   fill=color, font=('Sans', 13, 'bold'))

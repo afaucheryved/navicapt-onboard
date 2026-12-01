@@ -167,6 +167,31 @@ class OpenMeteo:
         return resultat['valeur']
 
 
+def arret_propre(meteo, attente_ms: int = 1500) -> None:
+    """Évite de figer le Pico quand on l'arrête pendant une requête météo.
+
+    La requête tourne sur le second cœur. Si Thonny redémarre MicroPython
+    (Stop puis F5) pendant qu'elle est en cours, la carte peut se bloquer et
+    Windows refuse ensuite le port COM (« Accès refusé ») jusqu'au débranchement.
+    On laisse donc la requête finir brièvement, sinon on fait un vrai
+    redémarrage de la carte : Thonny la retrouve seul sur le même port.
+    """
+    verrou = getattr(meteo, 'verrou', None)
+    if verrou is None or not verrou.locked():
+        return
+    import time
+    debut = ticks_ms()
+    try:
+        while verrou.locked() and ticks_diff(ticks_ms(), debut) < attente_ms:
+            time.sleep(0.05)
+    except KeyboardInterrupt:
+        pass  # Second Ctrl+C de Thonny : ne plus attendre.
+    if verrou.locked():
+        print('Requête météo encore en cours : redémarrage complet du Pico.')
+        import machine
+        machine.reset()
+
+
 STATUTS_WIFI = {
     0: 'inactif',
     1: 'connexion en cours',
@@ -175,6 +200,33 @@ STATUTS_WIFI = {
     -3: 'mot de passe incorrect',
     3: 'connecté',
 }
+
+
+# Dernier réseau tenté, pour l'affichage même quand la connexion échoue.
+_wifi = {'ssid': None, 'echec': None}
+
+
+def etat_wifi() -> dict:
+    """État Wi-Fi léger pour la télémétrie : appelé à chaque instantané, sans réseau."""
+    if sys.implementation.name != 'micropython':
+        return {'mode': 'pc', 'connecte': True, 'ssid': None, 'ip': None, 'statut': 'connexion du PC'}
+    try:
+        import network
+    except ImportError:
+        return {'mode': 'absent', 'connecte': False, 'ssid': None, 'ip': None,
+                'statut': 'Pico sans Wi-Fi'}
+    wlan = network.WLAN(network.STA_IF)
+    connecte = wlan.active() and wlan.isconnected()
+    ssid = _wifi['ssid']
+    if connecte:
+        try:
+            ssid = wlan.config('ssid') or ssid
+        except (ValueError, OSError):
+            pass
+    statut = 'connecté' if connecte else (_wifi['echec'] or
+                                           ('connexion en cours' if ssid else 'inactif'))
+    return {'mode': 'pico', 'connecte': connecte, 'ssid': ssid,
+            'ip': wlan.ifconfig()[0] if connecte else None, 'statut': statut}
 
 
 def identifiants_wifi() -> tuple:
@@ -204,6 +256,7 @@ async def connecter_wifi(timeout_ms: int) -> None:
     except (ImportError, AttributeError):
         pass
     ssid, mot_de_passe = identifiants_wifi()
+    _wifi['ssid'], _wifi['echec'] = ssid, None
     wlan.active(True)
     try:
         wlan.config(pm=0xa11140)  # désactive l'économie d'énergie Wi-Fi (plus fiable)
@@ -222,5 +275,6 @@ async def connecter_wifi(timeout_ms: int) -> None:
     statut = wlan.status()
     if statut != 3:
         wlan.disconnect()
-        raise OSError('Wi-Fi : ' + STATUTS_WIFI.get(statut, str(statut)))
+        _wifi['echec'] = STATUTS_WIFI.get(statut, str(statut))
+        raise OSError('Wi-Fi : ' + _wifi['echec'])
     print('Connecté, IP du Pico :', wlan.ifconfig()[0])
